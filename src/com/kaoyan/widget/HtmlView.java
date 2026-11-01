@@ -64,7 +64,7 @@ public class HtmlView {
         h.append("><head><meta charset='utf-8'>");
         h.append("<meta name='viewport' content='width=device-width,initial-scale=1'>");
         h.append("<title>考研单词·今日</title><style>");
-        h.append("body{font-family:-apple-system,'Noto Sans SC',sans-serif;margin:0;padding:16px;background:#faf7ff;color:#2b2340}");
+        h.append("body{font-family:-apple-system,'Noto Sans SC',sans-serif;margin:0;padding:16px;padding-top:calc(16px + var(--inset-top));background:#faf7ff;color:#2b2340}");
         h.append("h1{font-size:20px;margin:0 0 4px}");
         h.append(".hrow{display:flex;align-items:baseline;justify-content:space-between;gap:10px;margin:0 0 4px}");
         h.append(".hrow h1{margin:0}");
@@ -273,7 +273,7 @@ public class HtmlView {
         h.append("<!doctype html><html").append(isDark(ctx) ? " class='dk'" : "").append("><head><meta charset='utf-8'>");
         h.append("<meta name='viewport' content='width=device-width,initial-scale=1'>");
         h.append("<title>设置</title><style>");
-        h.append("body{font-family:-apple-system,'Noto Sans SC',sans-serif;margin:0;padding:22px 18px;background:#faf7ff;color:#2b2340}");
+        h.append("body{font-family:-apple-system,'Noto Sans SC',sans-serif;margin:0;padding:22px 18px;padding-top:calc(22px + var(--inset-top));background:#faf7ff;color:#2b2340}");
         h.append("h1{font-size:22px;margin:0 0 6px}");
         h.append("p.sub{color:#8a7fa8;font-size:13px;margin:0 0 22px;line-height:1.6}");
         h.append(".lb{display:block;font-size:13px;color:#7a5cc0;font-weight:600;margin:0 0 8px}");
@@ -405,21 +405,26 @@ public class HtmlView {
      * 原侧边栏（topbar + scrim + drawer）已整体移除。
      */
     static void appendDockCss(StringBuilder h) {
-        h.append("body{padding-bottom:80px}");
+        // v1.3.3：Android 15+ 强制 edge-to-edge 后页面会铺到导航栏底下。
+        // env(safe-area-inset-*) 在 Android WebView 上恒为 0，靠不住；
+        // 改由原生 Insets 量出系统栏真实像素高度，写进这两个 CSS 变量。
+        h.append(":root{--inset-top:0px;--inset-bottom:0px}");
+        h.append("body{padding-bottom:calc(80px + var(--inset-bottom))}");
         h.append("#dock{position:fixed;left:0;right:0;bottom:0;z-index:40;display:flex;");
         h.append("background:rgba(255,255,255,.97);border-top:1px solid #efeaf8;");
-        h.append("box-shadow:0 -2px 12px rgba(120,90,200,.07);padding-bottom:env(safe-area-inset-bottom,0px)}");
+        h.append("box-shadow:0 -2px 12px rgba(120,90,200,.07);");
+        h.append("padding-bottom:var(--inset-bottom)}");
         h.append(".di{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;");
         h.append("gap:2px;height:58px;font-size:11px;color:#8a7fa8;cursor:pointer;");
         h.append("-webkit-tap-highlight-color:transparent;user-select:none}");
         h.append(".di .ico{font-size:19px;line-height:1}");
         h.append(".di.active{color:#7a5cc0;font-weight:700}");
         h.append(".di:active{background:#f1ecfb}");
-        h.append("#toTop{position:fixed;right:14px;bottom:76px;z-index:41;width:44px;height:44px;");
+        h.append("#toTop{position:fixed;right:14px;bottom:calc(76px + var(--inset-bottom));z-index:41;width:44px;height:44px;");
         h.append("border-radius:50%;background:#8b6fd6;color:#fff;font-size:20px;line-height:44px;");
         h.append("text-align:center;box-shadow:0 3px 10px rgba(120,90,200,.35);display:none;cursor:pointer}");
         // v1.3.2：显示模式圆钮，叠在「回到顶部」正上方。只写一个字，尺寸与「回到顶部」一致（44×44）。
-        h.append("#vmBtn{position:fixed;right:14px;bottom:128px;z-index:41;width:44px;height:44px;");
+        h.append("#vmBtn{position:fixed;right:14px;bottom:calc(128px + var(--inset-bottom));z-index:41;width:44px;height:44px;");
         h.append("padding:0;border-radius:50%;border:1px solid #d8ccf2;background:#fff;color:#7a5cc0;");
         h.append("font-family:inherit;font-size:16px;font-weight:700;line-height:42px;text-align:center;");
         h.append("box-shadow:0 2px 8px rgba(120,90,200,.22);cursor:pointer;outline:none;");

@@ -33,13 +33,17 @@ public class BotService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         try {
-            if (Build.VERSION.SDK_INT >= 34) {
+            // v1.3.3：只声明 specialUse，不再用 dataSync。
+            // Android 15+ 对 dataSync 有 6 小时累计配额，耗尽后 startForeground 会抛
+            // ForegroundServiceStartNotAllowedException；已在跑的服务超时则抛
+            // RemoteServiceException("A foreground service of type dataSync did not stop
+            // within its timeout") 直接崩进程。本服务的推送由 AlarmManager + 广播驱动，
+            // 不需要联网常驻，因此彻底不用 dataSync 类型。
+            // 注意：带 type 的 startForeground 是 API 29 才有的，低版本必须去掉 type，
+            // 否则 minSdk 26 的机器上会 NoSuchMethodError。
+            if (Build.VERSION.SDK_INT >= 29) {
                 startForeground(NOTI_ID, Notifier.buildService(this),
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-                        | ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
-            } else if (Build.VERSION.SDK_INT >= 29) {
-                startForeground(NOTI_ID, Notifier.buildService(this),
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
             } else {
                 startForeground(NOTI_ID, Notifier.buildService(this));
             }

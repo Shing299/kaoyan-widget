@@ -96,7 +96,11 @@ print('injected', os.path.getsize(wd))
 PY
 
 echo "--- zipalign ---"
-zipalign -f 4 "$OUT/withdex.apk" "$OUT/aligned.apk" || exit 6
+# -P 16：让未压缩的 .so 按 16KB 页对齐（Android 15+ 的 16 KB page size 要求，
+# Google Play 自 2025-11-01 起强制）。本 APK 目前没有原生库，这条是给将来加 .so 铺路，
+# 对纯 dex 包没有副作用。
+zipalign -f -P 16 4 "$OUT/withdex.apk" "$OUT/aligned.apk" || \
+  zipalign -f 4 "$OUT/withdex.apk" "$OUT/aligned.apk" || exit 6
 
 echo "--- sign ---"
 apksigner sign --ks "$KS" --ks-pass "pass:$KS_PASS" --key-pass "pass:$KEY_PASS" \
