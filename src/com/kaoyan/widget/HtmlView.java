@@ -82,6 +82,11 @@ public class HtmlView {
         // 显示模式：仅英文时藏起中文释义；仅中文时连音标一起藏掉，只留中文
         h.append("html.vm-en .cn{display:none}");
         h.append("html.vm-cn .en,html.vm-cn .ph{display:none}");
+        // v1.4：单词行可点，给一点可点反馈
+        h.append(".w{cursor:pointer;-webkit-tap-highlight-color:transparent}");
+        h.append(".w:active{background:#f6f2ff;border-radius:8px}");
+        h.append("html.dk .w:active{background:#2a2440}");
+        appendSheetCss(h);
         appendDockCss(h);
         h.append("html.dk{color-scheme:dark}");
         h.append("html.dk body{background:#151221;color:#e7e3f5}");
@@ -100,6 +105,9 @@ public class HtmlView {
          .append(" ｜ 共 ").append(todays.size()).append(" 批 / ").append(total).append(" 词</p>");
         // v1.3.3：老记录里「单词释义」粘连的行按词库反查还原用的词表（第一次用到才加载）
         java.util.List<Words.W> glueDict = null;
+        // v1.4：详情浮层用的词条数据。每行一个下标，点击时按下标取，
+        // 避免把中文 / 音标塞进 data-* 属性里跟引号、尖括号搏斗。
+        JSONArray wd = new JSONArray();
         for (JSONObject r : todays) {
             // 批次标题：历史数据里存的是「考研单词 D25 120/170」，
             // 列表卡片头去掉「考研单词」四个字（v1.3.1 用户要求，见 2026-10-25 截图圈注）
@@ -128,7 +136,12 @@ public class HtmlView {
                 }
                 String en = pw[0], ph = pw[1], cn = pw[2];
                 String tag = isRev ? "<span class='tag rev'>复</span>" : "<span class='tag'>新</span>";
-                h.append("<div class='w'>").append(tag).append("<span><span class='en'>")
+                int idx = wd.length();
+                JSONObject item = new JSONObject();
+                try { item.put("w", en); item.put("p", ph); item.put("m", cn); } catch (Exception e) { }
+                wd.put(item);
+                h.append("<div class='w' data-i='").append(idx).append("' onclick='openSheet(")
+                 .append(idx).append(")'>").append(tag).append("<span><span class='en'>")
                  .append(esc(en)).append("</span> <span class='ph'>")
                  .append(ph.length() > 0 ? esc("[" + ph + "]") : "").append("</span> <span class='cn'>")
                  .append(esc(cn)).append("</span></span></div>");
@@ -138,11 +151,15 @@ public class HtmlView {
         h.append(dockBar(false));
         // 「回到顶部」上方的显示模式圆钮（设置页没有单词列表，不插）
         h.append(viewModeButton(vm));
+        // v1.4：单词详情浮层（页内 DOM，不重载页面，所以滚动位置天然保持）
+        h.append(sheetHtml());
         // 每日首次打开：开屏动画（距初试天数 + 今日随机 2 个单词）
         if (splash) h.append(SplashView.build(dl, pickSplashWords(ctx, st, today), isDark(ctx)));
         h.append("<script>");
+        h.append("var WD=").append(jsonForScript(wd)).append(";");
         appendScrollJs(h);
         appendViewModeJs(h);
+        appendSheetJs(h);
         h.append("</script>");
         h.append("</body></html>");
         return h.toString();
@@ -565,6 +582,143 @@ public class HtmlView {
     static String fmtRate(double v) {
         if (v == Math.rint(v) && !Double.isInfinite(v)) return String.valueOf((long) v);
         return String.valueOf(v);
+    }
+
+    // ------------------------------------------------------------------
+    // v1.4：单词详情浮层
+    //
+    // 需求：点单词行 -> 浮层显示「单词 / 音标 / 英文释义 / 中文释义」，
+    //       英文块和中文块前面各有一个 ▶ 按钮，点了才合成、才播放；
+    //       点浮层外的空白处关闭，回到主页**原来的滚动位置**。
+    //
+    // 为什么必须是页内浮层而不是新页面：MainActivity.load() 里有 web.scrollTo(0,0)，
+    // 任何一次重新 load 都会把滚动位置清零。做成 fixed 定位的 DOM，全程不重载，
+    // 位置天然保持（记 scrollY 再恢复那种写法，一遇到字体/图片延迟加载就会偏）。
+    // ------------------------------------------------------------------
+
+    /** 浮层的 DOM 骨架（空的，打开时才填内容）。 */
+    static String sheetHtml() {
+        StringBuilder b = new StringBuilder();
+        b.append("<div id='sheet' aria-hidden='true' onclick='sheetCloseExternal(event)'>");
+        b.append("<div class='sh-card' role='dialog'>");
+        // 标题行：只有单词。**故意不放关闭按钮**——点浮层外的空白处就能关，
+        // 系统返回键也关，再摆一个 × 是多余的（用户明确要求去掉）。
+        b.append("<div class='sh-head'><span class='sh-word' id='shWord'></span></div>");
+        // 音标行：音标文本 + 单个播放按钮（只读单词本身）。
+        // 曾经做成「每个音标一个按钮」，但实测本机离线引擎只有 usa 一种口音，
+        // 多读音词的几个按钮走的是同一段文本、同一个模型，生成的文件 md5 完全一样，
+        // 点哪个都没区别 —— 留多个按钮只是误导，所以收回成一个。
+        b.append("<div class='sh-phs'><span class='sh-phi' id='shPh'></span>");
+        b.append("<button type='button' class='sh-play' id='shPlay' aria-label='朗读单词' onclick='sheetSay()'>&#9654;</button></div>");
+        b.append("<div class='sh-sec'><div class='sh-body'>");
+        b.append("<div class='sh-lb'>English</div><div class='sh-tx en' id='shEn'></div>");
+        b.append("<div class='sh-lb' style='margin-top:12px'>Chinese</div><div class='sh-tx zh' id='shZh'></div>");
+        b.append("</div></div>");
+        b.append("</div></div>");
+        return b.toString();
+    }
+
+    /** 浮层样式。z-index 要盖过 Dock(40) 和 toTop / vmBtn(41)。 */
+    static void appendSheetCss(StringBuilder h) {
+        h.append("#sheet{position:fixed;left:0;right:0;top:0;bottom:0;z-index:50;display:none;");
+        h.append("align-items:center;justify-content:center;padding:20px;");
+        h.append("background:rgba(30,22,50,.42);-webkit-tap-highlight-color:transparent}");
+        h.append("#sheet.on{display:flex}");
+        h.append(".sh-card{width:100%;max-width:520px;max-height:76vh;display:flex;flex-direction:column;");
+        h.append("background:#fff;border-radius:18px;padding:18px 18px 16px;");
+        h.append("box-shadow:0 12px 40px rgba(40,20,80,.28);overflow:hidden}");
+        h.append(".sh-head{display:block}");
+        h.append(".sh-word{display:block;font-size:26px;font-weight:800;color:#2b2340;word-break:break-word}");
+        // 音标行：音标文本 + 右侧一个播放钮
+        h.append(".sh-phs{display:flex;align-items:center;gap:10px;margin:4px 0 14px}");
+        h.append(".sh-phi{flex:1;min-width:0;font-size:14px;color:#9a8fb5;word-break:break-word}");
+        h.append(".sh-sec{padding:12px 0;border-top:1px dashed #eee;min-height:0}");
+        h.append(".sh-play{flex:0 0 auto;width:30px;height:30px;padding:0;border:none;border-radius:50%;");
+        h.append("background:#8b6fd6;color:#fff;font-size:11px;line-height:30px;text-align:center;");
+        h.append("cursor:pointer;transition:background .15s}");
+        h.append(".sh-play:active{background:#6f52c0}");
+        // 合成中 / 播放中：转圈 + 换色，顺手防连点
+        h.append(".sh-play.loading{background:#c9bde8;color:transparent;position:relative}");
+        h.append(".sh-play.loading:after{content:'';position:absolute;left:9px;top:9px;width:8px;height:8px;");
+        h.append("border:2px solid #fff;border-top-color:transparent;border-radius:50%;");
+        h.append("animation:shspin .7s linear infinite}");
+        h.append(".sh-play.playing{background:#e08a3c}");
+        h.append("@keyframes shspin{to{transform:rotate(360deg)}}");
+        h.append(".sh-body{flex:1;min-width:0;overflow-y:auto;max-height:44vh}");
+        h.append(".sh-lb{font-size:11px;font-weight:700;letter-spacing:.04em;color:#a99fc4;margin-bottom:3px}");
+        h.append(".sh-tx{font-size:15px;line-height:1.55;color:#3b3155;word-break:break-word}");
+        h.append(".sh-tx.zh{color:#4a4066}");
+        h.append(".sh-tx.empty{color:#b3aacb;font-style:italic}");
+        h.append("html.dk .sh-card{background:#211c33}");
+        h.append("html.dk .sh-word{color:#f0ecff}");
+        h.append("html.dk .sh-sec{border-top-color:#2e2745}");
+        h.append("html.dk .sh-lb{color:#8b81ab}");
+        h.append("html.dk .sh-tx{color:#d6d0e8}");
+        h.append("html.dk .sh-tx.zh{color:#cfc6e8}");
+        h.append("html.dk .sh-tx.empty{color:#6f6690}");
+    }
+
+    /** 浮层脚本：开 / 关 / 朗读 / 播放回调。 */
+    static void appendSheetJs(StringBuilder h) {
+        h.append("var SH={i:-1,tok:null,audio:null};");
+        // 打开：填内容。**全程不碰 scrollY**，关闭后才不会跳。
+        h.append("function openSheet(i){if(!window.WD||!WD[i])return;var w=WD[i];SH.i=i;");
+        h.append("document.getElementById('shWord').textContent=w.w;");
+        h.append("document.getElementById('shPh').textContent=w.p?('['+w.p+']'):'';");
+        h.append("var zh=w.m||'',en='';");
+        // 详细释义走 App.detail()：首次会解析 1.1 MB 的 detail.jsonl（约 120 ms）
+        h.append("try{var s=App.detail(w.w);if(s){var d=JSON.parse(s);en=d.en||'';");
+        h.append("if(d.cn&&d.cn.length>zh.length)zh=d.cn;}}catch(e){}");
+        h.append("var eb=document.getElementById('shEn'),zb=document.getElementById('shZh');");
+        h.append("eb.textContent=en||'（暂无英文释义）';eb.className='sh-tx'+(en?'':' empty');");
+        h.append("zb.textContent=zh||'（暂无中文释义）';zb.className='sh-tx zh'+(zh?'':' empty');");
+        h.append("setBtn('','&#9654;');");
+        h.append("var s=document.getElementById('sheet');s.classList.add('on');s.setAttribute('aria-hidden','false');");
+        h.append("try{App.sheet(true);}catch(e){}");
+        h.append("}");
+        h.append("function closeSheet(){var s=document.getElementById('sheet');");
+        h.append("if(!s.classList.contains('on'))return;");
+        h.append("s.classList.remove('on');s.setAttribute('aria-hidden','true');");
+        h.append("SH.i=-1;SH.tok=null;try{App.sheet(false);}catch(e){}");
+        h.append("if(SH.audio){try{SH.audio.pause();}catch(e){}SH.audio=null;}");
+        h.append("setBtn('','&#9654;');}");
+        // 点浮层外的空白处关闭：只有点在遮罩本身（不是卡片内部）才算外部
+        h.append("function sheetCloseExternal(e){if(e&&e.target&&e.target.id==='sheet')closeSheet();}");
+        h.append("function setBtn(cls,txt){var b=document.getElementById('shPlay');if(!b)return;");
+        h.append("b.className='sh-play'+(cls?(' '+cls):'');b.innerHTML=txt||'&#9654;';}");
+        // 点播放：先标 loading，再把任务交给原生（合成 -> 缓存 -> 回调 URL）
+        h.append("function sheetSay(){if(SH.i<0||!window.WD||!WD[SH.i])return;");
+        h.append("var txt=WD[SH.i].w;if(!txt)return;");
+        h.append("if(SH.audio){try{SH.audio.pause();}catch(e){}SH.audio=null;}");
+        h.append("var tok='p'+SH.i+'_'+Date.now();SH.tok=tok;");
+        h.append("setBtn('loading','');");
+        h.append("try{App.say(txt,'en',tok);}catch(e){setBtn('','&#9654;');}}");
+        // 原生回调：拿到可播地址
+        h.append("function sheetAudioReady(tok,url){if(tok!==SH.tok)return;");
+        h.append("try{var a=new Audio(url);SH.audio=a;");
+        h.append("a.onended=function(){setBtn('','&#9654;');SH.audio=null;};");
+        h.append("a.onerror=function(){setBtn('','&#9654;');};");
+        h.append("var p=a.play();if(p&&p.then){p.then(function(){setBtn('playing','&#10074;&#10074;');})");
+        h.append(".catch(function(){setBtn('','&#9654;');});}");
+        h.append("}catch(e){setBtn('','&#9654;');}}");
+        h.append("function sheetAudioFail(tok,why){if(tok!==SH.tok)return;setBtn('','&#9654;');");
+        h.append("try{var b=document.getElementById('shPlay');");
+        h.append("if(b)b.title=(why==='no_engine')?'本机没有可用的语音引擎':'朗读失败，请重试';}catch(e){}}");
+        // 返回键：原生 handleBack() 会调它
+        h.append("function sheetBack(){var s=document.getElementById('sheet');");
+        h.append("if(s&&s.classList.contains('on')){closeSheet();return true;}return false;}");
+    }
+
+    /**
+     * JSONArray -> 安全的 JS 字面量。
+     * 直接 toString() 会带出 `&lt;/script&gt;` 和 U+2028/2029，把内联脚本截断。
+     */
+    static String jsonForScript(JSONArray arr) {
+        if (arr == null) return "[]";
+        String s = arr.toString();
+        return s.replace("</", "<\\/")
+                .replace("\u2028", "\\u2028")
+                .replace("\u2029", "\\u2029");
     }
 
     static String esc(String s) {

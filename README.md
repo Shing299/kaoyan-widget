@@ -15,6 +15,7 @@
 
 最新版本见 [Releases](https://github.com/shing299/kaoyan-widget/releases)：
 
+- **v1.4**：[kaoyan-widget-v1.4.apk](https://github.com/Shing299/kaoyan-widget/releases/download/v1.4/kaoyan-widget-v1.4.apk) · 单词详情 + 读音（含 v1.3.3 的 Android 16 适配）
 - **v1.3.2-repair**：[kaoyan-widget-v1.3.2-repair.apk](https://github.com/Shing299/kaoyan-widget/releases/download/v1.3.2-repair/kaoyan-widget-v1.3.2-repair.apk)
 - **v1.3.2**：[kaoyan-widget-v1.3.2.apk](https://github.com/Shing299/kaoyan-widget/releases/download/v1.3.2/kaoyan-widget-v1.3.2.apk)
 - **v1.3.1**：[kaoyan-widget-v1.3.1.apk](https://github.com/Shing299/kaoyan-widget/releases/download/v1.3.1/kaoyan-widget-v1.3.1.apk)
@@ -25,7 +26,7 @@
 
 ```bash
 # 安装 / 覆盖升级
-pm install -r -d kaoyan-widget-v1.3.2-repair.apk
+pm install -r -d kaoyan-widget-v1.4.apk
 ```
 
 ## 📸 截图
@@ -38,6 +39,11 @@ pm install -r -d kaoyan-widget-v1.3.2-repair.apk
 
 ## ✨ 功能特性
 
+- **单词详情 + 读音（v1.4）**：点「今日单词」列表里**任意一行**弹出二级浮层，
+  显示**单词 / 音标 / 英文释义 / 中文释义**；音标右侧有 **▶** 按钮，
+  点了才用**设备本机离线 TTS** 合成并播放单词读音（不联网），结果按内容 md5 缓存复用。
+  **点浮层外空白处或按返回键关闭**，关闭后主页滚动位置保持不变。
+  详细释义来自 [ECDICT](https://github.com/skywind3000/ECDICT)（MIT），覆盖词库 5391/5392 词头。
 - **单词显示模式切换（v1.3.2）**：主页「回到顶部」圆钮正上方多了一个**只写一个字**的小圆钮，**尺寸与「回到顶部」一致（44×44）**，
   点一下在 **双语 → 仅英文 → 仅中文 → 双语** 之间循环（圆钮上的字同步变成「双」/「英」/「中」）。
   切到「仅英文」只留单词 + 音标、藏掉释义；切到「仅中文」只留释义（音标一起藏）—— 合上中文就能自测默写。

@@ -26,6 +26,25 @@ public class Bridge {
     @JavascriptInterface public void setDanmakuCfg(String on, String off, String size, String color, String font, String bold) { a.runOnUiThread(new DanmakuCfgTask(a, on, off, size, color, font, bold)); }
     /** v1.3.2：记录「今日单词」显示模式（both / en / cn）。前端已即时切换，这里只负责落盘。 */
     @JavascriptInterface public void setViewMode(String m) { a.runOnUiThread(new ViewModeTask(a, m)); }
+    /**
+     * v1.4：点播放按钮。原生侧走设备 TTS 合成（缓存命中则直接播），
+     * 结果通过 window.sheetAudioReady / sheetAudioFail 回给页面。
+     * 注意 {@link Tts#say} 本身不阻塞，所以这里不用再包一层 Task。
+     */
+    @JavascriptInterface public void say(final String text, final String lang, final String token) {
+        try { Tts.say(a, text, lang, token); } catch (Throwable e) { }
+    }
+    /** v1.4：同步详情浮层的开关状态，返回键据此优先关浮层。 */
+    @JavascriptInterface public void sheet(boolean open) {
+        if (a instanceof MainActivity) ((MainActivity) a).setSheetOpen(open);
+    }
+    /**
+     * v1.4：取某个词的详细释义（英文 / 中文），返回 {"en":"…","cn":"…"}。
+     * 首次调用会加载 assets/detail.jsonl（1.1 MB，约 120 ms），之后常驻内存。
+     */
+    @JavascriptInterface public String detail(String word) {
+        try { return Detail.json(a, word); } catch (Throwable e) { return "{\"en\":\"\",\"cn\":\"\"}"; }
+    }
 
     static void doPush(Context ctx) {
         try {

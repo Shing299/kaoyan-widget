@@ -3,12 +3,21 @@ package com.kaoyan.widget;
 import android.app.Activity;
 import android.content.Intent;
 import android.os.Bundle;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import java.io.File;
+import java.io.FileInputStream;
+import java.util.HashMap;
+import java.util.Map;
 import org.json.JSONObject;
 
 public class MainActivity extends Activity {
+    /** 页面里的音频源地址前缀（自造 origin，见 serveAudio）。 */
+    static final String AUDIO_ORIGIN = "https://appassets.local/tts/";
+
     private WebView web;
     private boolean showingSetup = false;
     private boolean examSet = false;
@@ -34,12 +43,22 @@ public class MainActivity extends Activity {
                 // 页面每次重载都会重建 DOM，系统栏高度要重新写进新文档
                 Insets.reinject(v);
             }
+
+            @Override
+            public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest req) {
+                // v1.4：音频走自造 origin。**不能**用 file:// —— WebView 默认
+                // allowFileAccess=false，new Audio('file://...') 一律
+                // MEDIA_ERR_SRC_NOT_SUPPORTED（code=4），play() 直接 reject。
+                return serveAudio(req);
+            }
         });
         web.addJavascriptInterface(new Bridge(this), "App");
         web.setBackgroundColor(0xFFFAF7FF);
         setContentView(web);
         Insets.apply(this, web);
         setupBack();
+        // v1.4：TTS 合成完成后由主线程回调，通知页面播放。
+        Tts.setCb(this, new AudioCb());
         splashPending = shouldShowSplash();
         load();
         // 启动唯一的前台服务（推送调度 + 学习弹幕）并确保调度
@@ -79,6 +98,90 @@ public class MainActivity extends Activity {
         setIntent(intent);
         HtmlView.FORCE_SETUP = false;
         load();
+    }
+
+    /**
+     * 音频请求的本地服务（v1.4）。
+     *
+     * 页面用 `new Audio('https://appassets.local/tts/<md5>.wav')` 请求音频，
+     * 这里把 URL 映射到 `filesDir/tts/<md5>.wav` 并流式返回。
+     *
+     * **两个必须的点**（都实测过，缺一个就废）：
+     *  · 一定要走拦截，不能用 file:// —— WebView 默认 allowFileAccess=false，
+     *    `new Audio('file:///data/...')` 报 MEDIA_ERR_SRC_NOT_SUPPORTED（code=4）；
+     *  · 响应头**必须带 Content-Length**，否则 Chromium 认为时长未知，
+     *    拿到的是 `duration = Infinity`，canplay 时机与进度全乱。
+     */
+    private WebResourceResponse serveAudio(WebResourceRequest req) {
+        try {
+            if (req == null || req.getUrl() == null) return null;
+            String url = req.getUrl().toString();
+            if (!url.startsWith(AUDIO_ORIGIN)) return null;
+
+            String name = url.substring(AUDIO_ORIGIN.length());
+            int cut = name.indexOf('?');
+            if (cut >= 0) name = name.substring(0, cut);
+            // 只允许 md5 文件名，挡掉 .. 之类的路径穿越
+            if (!name.matches("[0-9a-f]{8,32}\\.wav")) {
+                return new WebResourceResponse("text/plain", "utf-8", 404, "Not Found",
+                        new HashMap<String, String>(), null);
+            }
+
+            File f = new File(new File(getFilesDir(), "tts"), name);
+            if (!f.exists() || f.length() <= 0) {
+                Map<String, String> h = new HashMap<String, String>();
+                h.put("Content-Length", "0");
+                return new WebResourceResponse("text/plain", "utf-8", 404, "Not Found", h, null);
+            }
+
+            Map<String, String> h = new HashMap<String, String>();
+            h.put("Content-Length", String.valueOf(f.length()));
+            h.put("Accept-Ranges", "bytes");
+            h.put("Cache-Control", "max-age=31536000");
+            return new WebResourceResponse("audio/wav", null, 200, "OK",
+                    h, new FileInputStream(f));
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** TTS 回调：把结果甩回页面（JS 侧按 token 找回按钮）。 */
+    private class AudioCb implements Tts.Cb {
+        @Override
+        public void onReady(String token, String file, String mime) {
+            String name = new File(file).getName();
+            js("window.sheetAudioReady&&sheetAudioReady(" + q(token) + ","
+               + q(AUDIO_ORIGIN + name) + ")");
+        }
+
+        @Override
+        public void onFail(String token, String reason) {
+            js("window.sheetAudioFail&&sheetAudioFail(" + q(token) + "," + q(reason) + ")");
+        }
+    }
+
+    /** 在主线程执行一段 JS；页面还没加载完时调用也不会崩。 */
+    void js(final String code) {
+        runOnUiThread(new Runnable() {
+            @Override public void run() {
+                try { if (web != null) web.evaluateJavascript(code, null); } catch (Throwable e) { }
+            }
+        });
+    }
+
+    /** JS 字符串字面量转义。 */
+    static String q(String s) {
+        if (s == null) return "''";
+        StringBuilder b = new StringBuilder("'");
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c == '\'' || c == '\\') b.append('\\').append(c);
+            else if (c == '\n') b.append("\\n");
+            else if (c == '\r') b.append("\\r");
+            else if (c == '<') b.append("\\u003c");
+            else b.append(c);
+        }
+        return b.append('\'').toString();
     }
 
     /** 打开系统文件选择器，导入自定义词库。 */
@@ -162,6 +265,11 @@ public class MainActivity extends Activity {
 
     /** @return true 表示已自行处理（留在 App 内），false 表示交给系统退出。 */
     private boolean handleBack() {
+        // v1.4：详情浮层开着时，返回键先关浮层（浮层在页面里，让页面自己关）
+        if (sheetOpen) {
+            js("window.sheetBack&&sheetBack()");
+            return true;
+        }
         // 在设置页按返回 -> 退回主页；主页按返回 -> 直接回桌面，不再翻 WebView 旧历史
         if (showingSetup && examSet) {
             HtmlView.FORCE_SETUP = false;
@@ -170,6 +278,11 @@ public class MainActivity extends Activity {
         }
         return false;
     }
+
+    /** 页面通过 Bridge 同步「详情浮层是否开着」，返回键据此优先关浮层。 */
+    private volatile boolean sheetOpen = false;
+
+    void setSheetOpen(boolean open) { sheetOpen = open; }
 
     /** 注册预测性返回回调（API 33+）；低版本由 onBackPressed 兜底。 */
     @SuppressWarnings("NewApi")
@@ -187,5 +300,12 @@ public class MainActivity extends Activity {
                 backCallback = cb;
             }
         } catch (Throwable e) { }
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        // TTS 引擎是系统级资源，不 shutdown 会一直占着音频通道
+        try { Tts.release(); } catch (Throwable e) { }
     }
 }

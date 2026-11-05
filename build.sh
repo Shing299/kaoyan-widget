@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ---------------------------------------------------------------------------
-# 考研英语单词桌面小组件 —— 构建脚本
+# kaoyan-widget —— 构建脚本
 #
 # 依赖（Termux + android-sdk / aapt2 / d8 / zipalign / apksigner）：
 #   - Android SDK 的 android.jar（默认取 $HOME/sdk/ex/android-34/android.jar）
@@ -33,15 +33,21 @@ KEY_PASS="${KEY_PASS:-$KS_PASS}"
 
 OUT="$HERE/out"
 
-# javac / java 有时不在 PATH 里（例如 Termux 里 $PREFIX/bin/javac 是坏软链），显式找一次 JDK
-if ! command -v javac >/dev/null 2>&1; then
-  for cand in "${PREFIX:-/data/data/com.termux/files/usr}"/lib/jvm/java-*-openjdk \
+# javac / java 有时不在 PATH 里（例如 Termux 里 $PREFIX/bin/javac 是坏软链），显式找一次 JDK。
+# **优先 JDK 17，不要用 JDK 21**：本项目用的 d8（R8 3.3.20）在吃 JDK 21 编译出的 class 时
+# 会内部 NPE 崩掉（"Cannot invoke String.length() because <parameter1> is null"，
+# origin 是 Xxx$1.class），换成 JDK 17 编译就正常。这个坑排查起来很费劲，先固定顺序。
+if ! command -v javac >/dev/null 2>&1 || ! javac -version 2>&1 | grep -q ' 17\.'; then
+  for cand in "${PREFIX:-/data/data/com.termux/files/usr}"/lib/jvm/java-17-openjdk \
+              "${PREFIX:-/data/data/com.termux/files/usr}"/lib/jvm/java-*-openjdk \
               "${JAVA_HOME:-/nonexistent}"; do
     if [ -x "$cand/bin/javac" ]; then
       JAVA_HOME="$cand"
       PATH="$cand/bin:$PATH"
       export JAVA_HOME PATH
-      break
+      case "$cand" in
+        *java-17*) break ;;
+      esac
     fi
   done
 fi
@@ -58,7 +64,7 @@ if [ ! -f "$ANDROID_JAR" ]; then
 fi
 
 # 清理上一次的中间产物（避免脏 dex）
-"$HERE/clean.sh" 2>/dev/null || python3 -c "import shutil;shutil.rmtree('$OUT/c',ignore_errors=True);shutil.rmtree('$OUT/dx',ignore_errors=True)"
+python3 -c "import shutil;shutil.rmtree('$OUT/c',ignore_errors=True);shutil.rmtree('$OUT/dx',ignore_errors=True)"
 
 mkdir -p "$OUT/gen" "$OUT/c" "$OUT/dx"
 
@@ -66,9 +72,11 @@ echo "--- aapt2 compile ---"
 aapt2 compile --dir "$HERE/res" -o "$OUT/res.zip" || exit 2
 
 echo "--- aapt2 link ---"
-aapt2 link -A "$HERE/assets" -o "$OUT/base.apk" -I "$AAPT_I" \
+# -0 .jsonl：detail.jsonl 不压缩存进 APK。释义是首次进详情页时整份读进内存的，
+# 保持 stored（method=0）可以直接 mmap/流式读，不用先解压出一个 1.2 MB 的中间 buffer。
+aapt2 link -A "$HERE/assets" -0 .jsonl -o "$OUT/base.apk" -I "$AAPT_I" \
   --manifest "$HERE/AndroidManifest.xml" --java "$OUT/gen" \
-  --min-sdk-version 26 --target-sdk-version 34 "$OUT/res.zip" || exit 3
+  --min-sdk-version 26 --target-sdk-version 36 "$OUT/res.zip" || exit 3
 
 echo "--- javac ---"
 javac -source 8 -target 8 -nowarn -cp "$ANDROID_JAR" -d "$OUT/c" \
